@@ -1,4 +1,4 @@
-.PHONY: help up down logs ps build engine test load-smoke load-steady load-ramp load-settlement benchmark-python benchmark-rust lint fmt clean
+.PHONY: help up down logs ps build engine test load-smoke load-steady load-ramp load-settlement load-ws benchmark-python benchmark-rust lint fmt clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -45,6 +45,11 @@ LOAD_WS_ORIGIN ?= http://localhost:8000
 
 load-settlement: ## Match test orders and measure settlement event latency
 	docker compose run --rm --no-deps k6 run -e LOAD_SETTLEMENT_ITERATIONS="$(LOAD_SETTLEMENT_ITERATIONS)" -e LOAD_WS_ORIGIN="$(LOAD_WS_ORIGIN)" /scripts/settlement.js
+
+LOAD_WS_CONNECTIONS ?= 5
+
+load-ws: ## Hold WebSocket connections open during steady HTTP load
+	docker compose run --rm --no-deps k6 run -e LOAD_RATE="$(LOAD_RATE)" -e LOAD_DURATION="$(LOAD_DURATION)" -e LOAD_BOOK_PERCENT="$(LOAD_BOOK_PERCENT)" -e LOAD_MAX_VUS="$(LOAD_MAX_VUS)" -e LOAD_WS_CONNECTIONS="$(LOAD_WS_CONNECTIONS)" -e LOAD_WS_ORIGIN="$(LOAD_WS_ORIGIN)" /scripts/websocket.js
 
 benchmark-python: ## Run matching engine benchmarks with Python
 	cd backend && python -m pytest benchmarks/ --benchmark-only --engine=python
