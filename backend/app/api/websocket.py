@@ -20,7 +20,7 @@ from app.schemas.orders import OrderCreate, OrderResponse
 from app.schemas.websocket import WsError, WsMessage
 from app.services import order_service
 from app.services.order_service import OrderService
-from app.services.ws_manager import ws_manager
+from app.services.ws_manager import send_json, ws_manager
 from app.session import get_sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,8 @@ async def send_error(
     """Map a raised exception to a `WsError` and send it to the client."""
     for exc_type, (exc_code, detail_fn) in WS_EXCEPTION_MAPPING.items():
         if isinstance(exception, exc_type):
-            await websocket.send_json(
+            await send_json(
+                websocket,
                 WsError(
                     type=ERROR_MESSAGE_TYPE,
                     id=request_id,
@@ -129,7 +130,8 @@ async def send_error(
         request_id,
         exc_info=exception,
     )
-    await websocket.send_json(
+    await send_json(
+        websocket,
         WsError(
             type=ERROR_MESSAGE_TYPE,
             id=request_id,
@@ -152,7 +154,8 @@ async def order_place_handler(websocket: WebSocket, request: WsMessage) -> None:
     if websocket.application_state != WebSocketState.CONNECTED:
         return
     response_payload = OrderResponse.from_orm(order)
-    await websocket.send_json(
+    await send_json(
+        websocket,
         WsMessage(
             type=ORDER_PLACED_MESSAGE_TYPE,
             id=request.id,

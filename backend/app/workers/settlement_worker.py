@@ -1,12 +1,19 @@
 import asyncio
 import logging
+import time
+from contextlib import suppress
 from typing import Any
 
+from prometheus_client import start_http_server
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.aws import get_aws_client
 from app.config import settings
+from app.observability.metrics import (
+    settlement_attempts_total,
+    settlement_queue_wait_seconds,
+)
 from app.schemas.trades import TradeEvent, TradeSettledEvent
 from app.services.publish_service import publish_trade_settled
 from app.services.settlement_service import settle_trade
@@ -29,6 +36,7 @@ async def _receive_messages(sqs: Any) -> dict:
         QueueUrl=settings.trades_queue_url,
         MaxNumberOfMessages=10,
         WaitTimeSeconds=20,
+        MessageSystemAttributeNames=["SentTimestamp"],
     )
 
 
@@ -66,10 +74,17 @@ async def handle_message(
     sns: Any,
 ) -> None:
     """Process one SQS message and apply delete / retry policy."""
+    sent_timestamp = msg.get("Attributes", {}).get("SentTimestamp")
+    if sent_timestamp is not None:
+        with suppress(TypeError, ValueError, OverflowError):
+            wait_seconds = time.time() - int(sent_timestamp) / 1000
+            settlement_queue_wait_seconds.observe(max(0.0, wait_seconds))
+
     message_id = msg.get("MessageId")
     try:
         await _process_message(msg, sessionmaker, sqs, sns)
     except (ValidationError, ValueError) as exc:
+        settlement_attempts_total.labels(outcome="invalid").inc()
         logger.warning(
             "Invalid trade event (MessageId=%s), deleting: %s",
             message_id,
@@ -77,10 +92,13 @@ async def handle_message(
         )
         await _delete_message(sqs, msg)
     except Exception:
+        settlement_attempts_total.labels(outcome="error").inc()
         logger.exception(
             "Failed to settle trade message (MessageId=%s)",
             message_id,
         )
+    else:
+        settlement_attempts_total.labels(outcome="success").inc()
 
 
 async def main() -> None:
@@ -99,4 +117,5 @@ async def main() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=settings.log_level)
+    start_http_server(9100)
     asyncio.run(main())

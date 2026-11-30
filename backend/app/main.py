@@ -2,13 +2,15 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+import prometheus_client
 
 from app.api.auth import router as auth_router
 from app.api.orders import router
 from app.api.websocket import ws_router
 from app.engine.registry import EngineRegistry
 from app.exception_handlers import register_exception_handlers
+from app.middlewares.prometheus import PrometheusMiddleware
 from app.services.ws_manager import ws_fanout_loop
 from app.session import close_db
 
@@ -31,11 +33,20 @@ register_exception_handlers(app)
 app.include_router(auth_router)
 app.include_router(router)
 app.include_router(ws_router)
+app.add_middleware(PrometheusMiddleware)
 
 
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(
+        prometheus_client.generate_latest(),
+        media_type=prometheus_client.CONTENT_TYPE_LATEST
+    )
 
 
 frontend_dist = Path("/opt/frontend/dist")
