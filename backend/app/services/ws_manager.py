@@ -9,10 +9,21 @@ from pydantic import ValidationError
 
 from app.aws import get_aws_client
 from app.config import settings
+from app.observability.metrics import ws_connections_active, ws_messages_sent_total
 from app.schemas.order_book import OrderBookSnapshotEvent
 from app.schemas.trades import TradeSettledEvent
 
 logger = logging.getLogger(__name__)
+
+
+async def send_json(websocket: WebSocket, message: dict) -> None:
+    try:
+        await websocket.send_json(message)
+    except Exception:
+        ws_messages_sent_total.labels(outcome="error").inc()
+        raise
+    else:
+        ws_messages_sent_total.labels(outcome="success").inc()
 
 
 class ConnectionManager:
@@ -22,11 +33,13 @@ class ConnectionManager:
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
         self._connections.append(websocket)
+        ws_connections_active.inc()
         logger.info("WS connected, clients=%s", len(self._connections))
 
     def disconnect(self, websocket: WebSocket) -> None:
         if websocket in self._connections:
             self._connections.remove(websocket)
+            ws_connections_active.dec()
         logger.info("WS disconnected, clients=%s", len(self._connections))
 
     async def broadcast_json(self, message: dict) -> None:
@@ -36,7 +49,7 @@ class ConnectionManager:
                 stale.append(ws)
                 continue
             try:
-                await ws.send_json(message)
+                await send_json(ws, message)
             except Exception:
                 stale.append(ws)
 

@@ -7,6 +7,7 @@ from app.engine.models import Order as EngineOrder, OrderStatus
 from app.engine.order_book import OrderBookSnapshot
 from app.engine.registry import EngineRegistry
 from app.models.orders import Order as OrderORM
+from app.observability.metrics import matching_duration_seconds
 from app.schemas.order_book import OrderBookSnapshotEvent
 from app.schemas.orders import OrderCreate
 from app.schemas.trades import TradeEvent
@@ -59,7 +60,8 @@ class OrderService:
             engine_order = to_engine_order(order_orm)
 
             # Match the order
-            trades = engine.place(engine_order)
+            with matching_duration_seconds.labels(operation="place").time():
+                trades = engine.place(engine_order)
 
             # Update taker in database
             order_orm.remaining = engine_order.remaining
@@ -88,7 +90,8 @@ class OrderService:
         publish_trade_events(list_of_trades, self._sqs)
 
         # Publish the snapshot
-        snapshot = engine.snapshot(10)
+        with matching_duration_seconds.labels(operation="snapshot").time():
+            snapshot = engine.snapshot(10)
         await publish_snapshot(
             OrderBookSnapshotEvent(
                 symbol=payload.symbol,
@@ -118,7 +121,9 @@ class OrderService:
             raise OrderNotCancellableException()
 
         engine = registry.get_engine(order_orm.symbol)
-        if (engine_order := engine.cancel(order_id)) is None:
+        with matching_duration_seconds.labels(operation="cancel").time():
+            engine_order = engine.cancel(order_id)
+        if engine_order is None:
             raise OrderNotCancellableException()
 
         order_orm.status = engine_order.status
@@ -130,7 +135,8 @@ class OrderService:
         self, symbol: str, depth: int, registry: EngineRegistry
     ) -> OrderBookSnapshot:
         engine = registry.get_engine(symbol)
-        return engine.snapshot(depth)
+        with matching_duration_seconds.labels(operation="snapshot").time():
+            return engine.snapshot(depth)
 
 
 def create_order_orm(payload: OrderCreate) -> OrderORM:
