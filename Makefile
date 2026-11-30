@@ -1,4 +1,4 @@
-.PHONY: help up down logs ps build engine test load-smoke benchmark-python benchmark-rust lint fmt clean
+.PHONY: help up down logs ps build engine test load-smoke load-steady load-ramp benchmark-python benchmark-rust lint fmt clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -28,6 +28,17 @@ test: ## Run the backend test suite (locally)
 
 load-smoke: ## Run the k6 smoke test against the running local API
 	docker compose run --rm --no-deps k6
+
+LOAD_RATE ?= 10
+LOAD_DURATION ?= 60
+LOAD_BOOK_PERCENT ?= 70
+LOAD_MAX_VUS ?= 50
+
+load-steady: ## Run HTTP load at a constant iteration rate
+	docker compose run --rm --no-deps k6 run -e LOAD_RATE="$(LOAD_RATE)" -e LOAD_DURATION="$(LOAD_DURATION)" -e LOAD_BOOK_PERCENT="$(LOAD_BOOK_PERCENT)" -e LOAD_MAX_VUS="$(LOAD_MAX_VUS)" /scripts/http.js
+
+load-ramp: ## Run HTTP load in three steps of increasing iteration rate
+	docker compose run --rm --no-deps k6 run -e LOAD_PROFILE=ramp -e LOAD_RATE="$(LOAD_RATE)" -e LOAD_DURATION="$(LOAD_DURATION)" -e LOAD_BOOK_PERCENT="$(LOAD_BOOK_PERCENT)" -e LOAD_MAX_VUS="$(LOAD_MAX_VUS)" /scripts/http.js
 
 benchmark-python: ## Run matching engine benchmarks with Python
 	cd backend && python -m pytest benchmarks/ --benchmark-only --engine=python
