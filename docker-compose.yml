@@ -118,6 +118,8 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - ./backend/monitoring/grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./backend/monitoring/grafana/provisioning/dashboards/trading-exchange.yml:/etc/grafana/provisioning/dashboards/trading-exchange.yml:ro
+      - ./backend/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
     networks:
       - monitoring
     restart: unless-stopped
