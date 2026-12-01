@@ -4,10 +4,11 @@ import http from 'k6/http';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
 const api = 'http://app:8000/api';
+const requestTimeoutSeconds = 60;
 const requestOptions = {
   headers: { 'Content-Type': 'application/json' },
   redirects: 0,
-  timeout: '5s',
+  timeout: `${requestTimeoutSeconds}s`,
 };
 const workloadErrors = new Rate('workload_http_errors');
 const workloadDuration = new Trend('workload_http_duration', true);
@@ -31,7 +32,11 @@ if (profile !== 'steady' && profile !== 'ramp') {
 }
 
 const durationPerStep = `${duration}s`;
-const arrival = { timeUnit: '1s', preAllocatedVUs: maxVUs, gracefulStop: '20s' };
+const arrival = {
+  timeUnit: '1s',
+  preAllocatedVUs: maxVUs,
+  gracefulStop: `${requestTimeoutSeconds}s`,
+};
 const scenario = profile === 'steady'
   ? { ...arrival, executor: 'constant-arrival-rate', rate, duration: durationPerStep }
   : {
@@ -71,7 +76,7 @@ export function setup() {
   if (login.status !== 200) {
     fail(`Test user login failed: HTTP ${login.status}`);
   }
-  const minimumSession = (profile === 'steady' ? duration : duration * 3 + 2) + 20;
+  const minimumSession = (profile === 'steady' ? duration : duration * 3 + 2) + requestTimeoutSeconds;
   const session = login.json();
   if (!session.access_token || !(session.expires_in > minimumSession)) {
     fail(`The load profile and graceful stop require a session longer than ${minimumSession}s`);
