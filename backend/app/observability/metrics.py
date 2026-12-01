@@ -10,12 +10,20 @@ http_request_duration_seconds = Histogram(
     "http_request_duration_seconds",
     "HTTP request duration in seconds by method and route template",
     ["method", "path"],
+    buckets=(*Histogram.DEFAULT_BUCKETS[:-1], 15.0, 30.0, 60.0, float("inf")),
 )
 
 matching_duration_seconds = Histogram(
     "matching_duration_seconds",
     "Matching engine operation duration in seconds",
     ["operation"],
+)
+
+order_placement_stage_duration_seconds = Histogram(
+    "order_placement_stage_duration_seconds",
+    "Wall-clock duration of order placement stages in seconds",
+    ["transport", "stage"],
+    buckets=(*Histogram.DEFAULT_BUCKETS[:-1], 15.0, 30.0, 60.0, float("inf")),
 )
 
 settlement_attempts_total = Counter(

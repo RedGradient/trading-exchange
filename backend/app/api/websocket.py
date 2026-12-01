@@ -149,7 +149,7 @@ async def order_place_handler(websocket: WebSocket, request: WsMessage) -> None:
     service = OrderService(sqs=get_aws_client("sqs"))
     registry = websocket.app.state.registry
     async with get_sessionmaker()() as session:
-        order = await service.place_order(payload, session, registry)
+        order = await service.place_order(payload, session, registry, transport="websocket")
 
     if websocket.application_state != WebSocketState.CONNECTED:
         return
