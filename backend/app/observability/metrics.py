@@ -32,6 +32,22 @@ settlement_attempts_total = Counter(
     ["outcome"],
 )
 
+db_pool_connections_in_use = Gauge(
+    "db_pool_connections_in_use",
+    "Number of database connections currently checked out from the pool",
+)
+
+db_pool_connection_hold_seconds = Histogram(
+    "db_pool_connection_hold_seconds",
+    "Time in seconds a database connection stays checked out from the pool",
+    buckets=(*Histogram.DEFAULT_BUCKETS[:-1], 15.0, 30.0, 60.0, float("inf")),
+)
+
+db_pool_checkout_timeouts_total = Counter(
+    "db_pool_checkout_timeouts_total",
+    "Total timeouts waiting to check out a database connection",
+)
+
 settlement_queue_wait_seconds = Histogram(
     "settlement_queue_wait_seconds",
     "Time in seconds from enqueueing a settlement message to the start of processing",
