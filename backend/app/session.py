@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from collections.abc import AsyncGenerator
 from app.config import settings
+from app.observability.db_pool import InstrumentedAsyncQueuePool, instrument_pool
 
 
 _engine: AsyncEngine | None = None
@@ -15,7 +16,12 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 def _get_db_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
-        _engine = create_async_engine(settings.postgres_dsn, pool_pre_ping=True)
+        _engine = create_async_engine(
+            settings.postgres_dsn,
+            pool_pre_ping=True,
+            poolclass=InstrumentedAsyncQueuePool,
+        )
+        instrument_pool(_engine.pool)
     return _engine
 
 

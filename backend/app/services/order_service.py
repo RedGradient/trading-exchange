@@ -7,7 +7,10 @@ from app.engine.models import Order as EngineOrder, OrderStatus
 from app.engine.order_book import OrderBookSnapshot
 from app.engine.registry import EngineRegistry
 from app.models.orders import Order as OrderORM
-from app.observability.metrics import matching_duration_seconds
+from app.observability.metrics import (
+    matching_duration_seconds,
+    order_placement_stage_duration_seconds,
+)
 from app.schemas.order_book import OrderBookSnapshotEvent
 from app.schemas.orders import OrderCreate
 from app.schemas.trades import TradeEvent
@@ -45,61 +48,75 @@ class OrderService:
         self._sns = sns if sns is not None else get_aws_client("sns")
 
     async def place_order(
-        self, payload: OrderCreate, session: AsyncSession, registry: EngineRegistry
+        self,
+        payload: OrderCreate,
+        session: AsyncSession,
+        registry: EngineRegistry,
+        *,
+        transport: str = "internal",
     ) -> OrderORM:
         list_of_trades: List[TradeEvent] = []
 
-        async with session.begin():
-            # Creaete Order ORM
-            order_orm = create_order_orm(payload)
-            session.add(order_orm)
-            await session.flush()
+        stage_duration = order_placement_stage_duration_seconds.labels
+        with stage_duration(transport=transport, stage="db_transaction").time():
+            async with session.begin():
+                with stage_duration(transport=transport, stage="db_connection").time():
+                    await session.connection()
 
-            # Convert to engine Order
-            engine = registry.get_engine(payload.symbol)
-            engine_order = to_engine_order(order_orm)
+                # Create Order ORM
+                order_orm = create_order_orm(payload)
+                session.add(order_orm)
+                with stage_duration(transport=transport, stage="db_flush").time():
+                    await session.flush()
 
-            # Match the order
-            with matching_duration_seconds.labels(operation="place").time():
-                trades = engine.place(engine_order)
+                # Convert to engine Order
+                engine = registry.get_engine(payload.symbol)
+                engine_order = to_engine_order(order_orm)
 
-            # Update taker in database
-            order_orm.remaining = engine_order.remaining
-            order_orm.status = engine_order.status
-            order_orm.sequence = engine_order.sequence
+                # Match the order
+                with matching_duration_seconds.labels(operation="place").time():
+                    trades = engine.place(engine_order)
 
-            for trade in trades:
-                # Get maker ORM
-                maker_orm = await session.get(OrderORM, trade.maker_order_id)
+                # Update taker in database
+                order_orm.remaining = engine_order.remaining
+                order_orm.status = engine_order.status
+                order_orm.sequence = engine_order.sequence
 
-                if maker_orm is None:
-                    raise OrderSyncError(
-                        f"Maker order {trade.maker_order_id} missing in database"
+                for trade in trades:
+                    # Get maker ORM
+                    maker_orm = await session.get(OrderORM, trade.maker_order_id)
+
+                    if maker_orm is None:
+                        raise OrderSyncError(
+                            f"Maker order {trade.maker_order_id} missing in database"
+                        )
+
+                    # Update maker in database
+                    maker_orm.remaining -= trade.quantity
+                    maker_orm.status = (
+                        OrderStatus.FILLED
+                        if maker_orm.remaining == 0
+                        else OrderStatus.PARTIALLY_FILLED
                     )
 
-                # Update maker in database
-                maker_orm.remaining -= trade.quantity
-                maker_orm.status = (
-                    OrderStatus.FILLED
-                    if maker_orm.remaining == 0
-                    else OrderStatus.PARTIALLY_FILLED
-                )
+                    list_of_trades.append(TradeEvent.from_trade_dto(trade))
 
-                list_of_trades.append(TradeEvent.from_trade_dto(trade))
-
-        publish_trade_events(list_of_trades, self._sqs)
+        if list_of_trades:
+            with stage_duration(transport=transport, stage="publish_trades_sqs").time():
+                publish_trade_events(list_of_trades, self._sqs)
 
         # Publish the snapshot
         with matching_duration_seconds.labels(operation="snapshot").time():
             snapshot = engine.snapshot(10)
-        await publish_snapshot(
-            OrderBookSnapshotEvent(
-                symbol=payload.symbol,
-                asks=snapshot["asks"],
-                bids=snapshot["bids"]
-            ),
-            self._sns
-        )
+        with stage_duration(transport=transport, stage="publish_snapshot_sns").time():
+            await publish_snapshot(
+                OrderBookSnapshotEvent(
+                    symbol=payload.symbol,
+                    asks=snapshot["asks"],
+                    bids=snapshot["bids"]
+                ),
+                self._sns
+            )
 
         return order_orm
 

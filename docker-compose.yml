@@ -125,6 +125,14 @@ services:
     restart: unless-stopped
 
 
+  k6:
+    image: grafana/k6:1.8.2
+    profiles: [loadtest]
+    command: ["run", "/scripts/smoke.js"]
+    volumes:
+      - ./loadtest:/scripts:ro
+
+
 networks:
   monitoring:
     driver: bridge

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.aws import get_aws_client
 from app.api.auth import CurrentUser
 from app.engine.registry import EngineRegistry
+from app.observability.metrics import order_placement_stage_duration_seconds
 from app.schemas.order_book import OrderBookSnapshotPayload
 from app.schemas.orders import OrderCreate, OrderResponse
 from app.services.order_service import OrderNotFoundException, OrderService
@@ -71,8 +72,11 @@ async def place_order(
         raise HTTPException(
             status_code=403, detail="Cannot place an order for another user"
         )
-    order = await service.place_order(payload, session, registry)
-    return OrderResponse.from_orm(order)
+    order = await service.place_order(payload, session, registry, transport="http")
+    with order_placement_stage_duration_seconds.labels(
+        transport="http", stage="build_response"
+    ).time():
+        return OrderResponse.from_orm(order)
 
 
 @router.get(
