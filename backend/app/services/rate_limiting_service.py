@@ -1,7 +1,6 @@
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 
-from fastapi import HTTPException, status
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.requests import Request
@@ -28,6 +27,22 @@ class RateLimiterType(StrEnum):
     REGISTER = "register"
 
 
+class RateLimitExceeded(Exception):
+    """The request exceeds its limit; retry_after is measured in seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("Rate limit exceeded")
+        self.retry_after = retry_after
+
+
+class RateLimiterUnavailable(Exception):
+    """Redis could not perform the rate limit check."""
+
+
+class ClientAddressUnavailable(Exception):
+    """The client address required for an IP limit is unavailable."""
+
+
 def rate_limiter(limiter_type: RateLimiterType) -> Callable[..., Awaitable[None]]:
     """Create a rate limit dependency identified by user ID or client IP."""
     if limiter_type in (
@@ -40,12 +55,9 @@ def rate_limiter(limiter_type: RateLimiterType) -> Callable[..., Awaitable[None]
 
         async def ip_dependency(request: Request) -> None:
             if request.client is None:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Client address is unavailable",
-                )
+                raise ClientAddressUnavailable()
             key = f"rate_limit:{limiter_type.value}:ip:{request.client.host}"
-            await check_rate_limit(request, key)
+            await check_rate_limit(request.app.state.redis, key)
 
         return ip_dependency
 
@@ -56,14 +68,14 @@ def rate_limiter(limiter_type: RateLimiterType) -> Callable[..., Awaitable[None]
         current_user: CurrentUser,
     ) -> None:
         key = f"rate_limit:{limiter_type.value}:user:{current_user.id}"
-        await check_rate_limit(request, key)
+        await check_rate_limit(request.app.state.redis, key)
 
     return dependency
 
 
-async def check_rate_limit(request: Request, key: str) -> None:
+async def check_rate_limit(redis: Redis, key: str) -> None:
     """Check a fixed-window counter using the shared rate limit settings."""
-    redis: Redis = request.app.state.redis
+
     try:
         count, ttl_ms = await redis.eval(
             _CHECK_RATE_LIMIT,
@@ -72,15 +84,8 @@ async def check_rate_limit(request: Request, key: str) -> None:
             settings.order_rate_limit_window_seconds * 1000,
         )
     except RedisError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Rate limiter is unavailable",
-        ) from exc
+        raise RateLimiterUnavailable() from exc
 
     if count > settings.order_rate_limit_requests:
         retry_after = max(1, (ttl_ms + 999) // 1000)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded",
-            headers={"Retry-After": str(retry_after)},
-        )
+        raise RateLimitExceeded(retry_after)

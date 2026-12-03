@@ -15,11 +15,44 @@ from app.services.order_service import (
     OrderNotFoundException,
     OrderSyncError,
 )
+from app.services.rate_limiting_service import (
+    ClientAddressUnavailable,
+    RateLimitExceeded,
+    RateLimiterUnavailable,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_limit_exceeded_handler(
+        _request: Request, exc: RateLimitExceeded
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded"},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+
+    @app.exception_handler(RateLimiterUnavailable)
+    async def rate_limiter_unavailable_handler(
+        _request: Request, _exc: RateLimiterUnavailable
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Service temporarily unavailable. Please try again later."},
+        )
+
+    @app.exception_handler(ClientAddressUnavailable)
+    async def client_address_unavailable_handler(
+        _request: Request, _exc: ClientAddressUnavailable
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Client address is unavailable"},
+        )
+
     @app.exception_handler(InvalidCredentialsError)
     async def invalid_credentials_handler(
         _request: Request, _exc: InvalidCredentialsError
