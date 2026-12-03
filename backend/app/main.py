@@ -1,13 +1,15 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Response
 import prometheus_client
+from redis.asyncio import Redis
 
 from app.api.auth import router as auth_router
 from app.api.orders import router
 from app.api.websocket import ws_router
+from app.config import settings
 from app.engine.registry import EngineRegistry
 from app.exception_handlers import register_exception_handlers
 from app.middlewares.prometheus import PrometheusMiddleware
@@ -17,10 +19,14 @@ from app.session import close_db
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.redis = Redis.from_url(settings.redis_url)
     app.state.registry = EngineRegistry()
     task = asyncio.create_task(ws_fanout_loop())
     yield
     task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+    await app.state.redis.aclose()
     await close_db()
 
 

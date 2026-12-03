@@ -29,6 +29,8 @@ class Settings(BaseSettings):
         "postgresql+psycopg://exchange_user:exchange_pass@postgres:5432/exchange"
     )
 
+    redis_url: str = "redis://redis:6379"
+
     # AWS / LocalStack
     aws_region: str = "us-east-1"
     aws_endpoint_url: str = "http://localstack:4566"
