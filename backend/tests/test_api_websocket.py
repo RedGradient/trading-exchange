@@ -34,6 +34,7 @@ from tests.test_api_orders import _limit_order_payload
 def ws_client(
     db_sessionmaker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    redis_client: MagicMock,
 ) -> Generator[TestClient]:
     async def seed_user() -> None:
         async with db_sessionmaker() as session:

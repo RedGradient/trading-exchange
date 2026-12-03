@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -14,6 +14,7 @@ from app.session import get_db_session
 from helpers import empty_engine
 from helpers import filled_engine as build_filled_engine
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
@@ -64,6 +65,7 @@ async def db_session(
 async def rest_client(
     db_sessionmaker: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    redis_client: MagicMock,
 ) -> AsyncGenerator[httpx.AsyncClient]:
     monkeypatch.setattr(settings, "jwt_secret_key", SecretStr("test-signing-key-" * 4))
     monkeypatch.setattr(settings, "jwt_access_token_minutes", 15)
@@ -90,3 +92,14 @@ async def rest_client(
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
+
+
+@pytest.fixture
+def redis_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Provide a Redis mock for requests and lifespan without a Redis server."""
+    client = MagicMock(spec=Redis)
+    client.eval = AsyncMock(return_value=[1, 1000])
+    client.aclose = AsyncMock()
+    monkeypatch.setattr(app.state, "redis", client, raising=False)
+    monkeypatch.setattr("app.main.Redis.from_url", lambda _url: client)
+    return client
