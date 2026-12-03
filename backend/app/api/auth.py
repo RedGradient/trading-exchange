@@ -11,6 +11,7 @@ from app.config import settings
 from app.models.users import User
 from app.schemas.auth import Credentials, TokenResponse, UserResponse
 from app.services import auth_service
+from app.services.rate_limiting_service import RateLimiterType, rate_limiter
 from app.session import get_db_session, get_sessionmaker
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -30,7 +31,11 @@ async def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limiter(RateLimiterType.REGISTER))],
+)
 async def register(
     credentials: Credentials,
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -38,7 +43,7 @@ async def register(
     return await auth_service.register_user(credentials, session)
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(rate_limiter(RateLimiterType.LOGIN))])
 async def login(
     credentials: Credentials,
     request: Request,
@@ -80,7 +85,7 @@ def set_access_cookie(response: Response, token: TokenResponse) -> None:
     )
 
 
-@router.post("/refresh")
+@router.post("/refresh", dependencies=[Depends(rate_limiter(RateLimiterType.REFRESH))])
 async def refresh(
     request: Request,
     response: Response,
@@ -101,7 +106,11 @@ async def refresh(
     return token
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limiter(RateLimiterType.LOGOUT))],
+)
 async def logout(
     request: Request,
     response: Response,

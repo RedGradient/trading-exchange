@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     )
 
     redis_url: str = "redis://redis:6379"
+    order_rate_limit_requests: int = Field(default=20, gt=0)
+    order_rate_limit_window_seconds: int = Field(default=1, gt=0)
 
     # AWS / LocalStack
     aws_region: str = "us-east-1"
