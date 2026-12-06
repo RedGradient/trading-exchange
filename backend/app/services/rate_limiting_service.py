@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
+from math import ceil
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -87,5 +88,5 @@ async def check_rate_limit(redis: Redis, key: str) -> None:
         raise RateLimiterUnavailable() from exc
 
     if count > settings.order_rate_limit_requests:
-        retry_after = max(1, (ttl_ms + 999) // 1000)
+        retry_after = max(1, ceil(ttl_ms / 1000))
         raise RateLimitExceeded(retry_after)
