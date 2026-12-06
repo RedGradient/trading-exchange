@@ -324,3 +324,80 @@ def test_expiry_does_not_cancel_accepted_order(
         assert error.value.code == 4401
         assert completed.wait(timeout=5)
     assert placed == [1]
+
+
+def test_ws_rate_limit_error_preserves_request_id_and_connection(
+    ws_client: TestClient,
+    redis_client: MagicMock,
+) -> None:
+    """Report the rejected command and allow later commands on the same connection."""
+    redis_client.eval.return_value = [settings.order_rate_limit_requests + 1, 1500]
+
+    with ws_client.websocket_connect("/ws") as ws:
+        ws.send_text(_order_place_message(request_id="limited-order"))
+        error = WsError.model_validate(ws.receive_json())
+        assert error.type == ERROR_MESSAGE_TYPE
+        assert error.id == "limited-order"
+        assert error.code == "rate_limit_error"
+        assert error.detail == "Rate limit exceeded. Try again in 2 seconds."
+
+        # Simulate the next window without closing or reconnecting the socket.
+        redis_client.eval.return_value = [1, 1000]
+        ws.send_text(_order_place_message(request_id="allowed-order"))
+        response = ws.receive_json()
+        assert response["type"] == ORDER_PLACED_MESSAGE_TYPE
+        assert response["id"] == "allowed-order"
+        assert response["payload"]["id"] == 1
+
+
+@pytest.mark.parametrize("first_transport", ["http", "websocket"])
+def test_order_rate_limit_is_shared_between_http_and_websocket(
+    ws_client: TestClient,
+    redis_client: MagicMock,
+    db_sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    first_transport: str,
+) -> None:
+    """An order over either transport consumes the same user's shared limit."""
+    from app.session import get_db_session
+
+    monkeypatch.setattr(settings, "order_rate_limit_requests", 1)
+    monkeypatch.setattr("app.api.auth.get_sessionmaker", lambda: db_sessionmaker)
+    monkeypatch.setattr("app.api.orders.get_aws_client", lambda _service: MagicMock())
+
+    async def override_session():
+        async with db_sessionmaker() as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, override_session)
+    counters: dict[str, int] = {}
+
+    async def count_requests(_script, _key_count, key, _window_ms):
+        counters[key] = counters.get(key, 0) + 1
+        return [counters[key], 1000]
+
+    redis_client.eval.side_effect = count_requests
+    headers = {"Authorization": f"Bearer {_access_token()}"}
+
+    with ws_client.websocket_connect("/ws") as ws:
+        if first_transport == "http":
+            response = ws_client.post(
+                "/api/orders", json=limit_order_payload(), headers=headers
+            )
+            assert response.status_code == 201
+
+            ws.send_text(_order_place_message(request_id="limited-ws-order"))
+            error = WsError.model_validate(ws.receive_json())
+            assert error.id == "limited-ws-order"
+            assert error.code == "rate_limit_error"
+        else:
+            ws.send_text(_order_place_message(request_id="allowed-ws-order"))
+            response = ws.receive_json()
+            assert response["type"] == ORDER_PLACED_MESSAGE_TYPE
+            assert response["id"] == "allowed-ws-order"
+
+            response = ws_client.post(
+                "/api/orders", json=limit_order_payload(), headers=headers
+            )
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == "1"
