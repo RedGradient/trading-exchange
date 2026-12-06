@@ -20,6 +20,11 @@ from app.schemas.orders import OrderCreate, OrderResponse
 from app.schemas.websocket import WsError, WsMessage
 from app.services import order_service
 from app.services.order_service import OrderService
+from app.services.rate_limiting_service import (
+    RateLimitExceeded,
+    RateLimiterUnavailable,
+    check_rate_limit,
+)
 from app.services.ws_manager import send_json, ws_manager
 from app.session import get_sessionmaker
 
@@ -40,6 +45,14 @@ WS_EXCEPTION_MAPPING: dict[type[Exception], tuple[str, Any]] = {
     ),
     order_service.OrderSyncError: ("engine_error", lambda exc: str(exc)),
     IntegrityError: ("constraint_error", lambda exc: "Database constraint violated"),
+    RateLimitExceeded: (
+        "rate_limit_error",
+        lambda exc: f"Rate limit exceeded. Try again in {exc.retry_after} seconds.",
+    ),
+    RateLimiterUnavailable: (
+        "service_unavailable",
+        lambda exc: "Service temporarily unavailable. Please try again later.",
+    ),
 }
 
 
@@ -100,6 +113,9 @@ async def handle_message(websocket: WebSocket, message_raw: str) -> None:
         request_id = request.id
 
         if request.type == ORDER_PLACE_MESSAGE_TYPE:
+            user_id = websocket.state.user_id
+            key = f"rate_limit:place_order:user:{user_id}"
+            await check_rate_limit(websocket.app.state.redis, key)
             await order_place_handler(websocket, request)
 
     except Exception as exc:

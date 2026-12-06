@@ -1,44 +1,14 @@
-from collections.abc import AsyncGenerator
 from decimal import Decimal
 
 import httpx
 import pytest
-import pytest_asyncio
 from fastapi import status
-
-
-@pytest_asyncio.fixture
-async def api_client(
-    rest_client: httpx.AsyncClient,
-) -> AsyncGenerator[httpx.AsyncClient]:
-    credentials = {"username": "order-user", "password": "order-password"}
-    registration = await rest_client.post("/api/auth/register", json=credentials)
-    assert registration.status_code == 201
-    login = await rest_client.post("/api/auth/login", json=credentials)
-    assert login.status_code == 200
-    rest_client.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
-    yield rest_client
-
-
-def _limit_order_payload(
-    *,
-    side: str = "BUY",
-    price: str = "100.00",
-    quantity: str = "5",
-) -> dict[str, object]:
-    return {
-        "user_id": 1,
-        "symbol": "BTC-USD",
-        "side": side,
-        "type": "LIMIT",
-        "price": price,
-        "quantity": quantity,
-    }
+from helpers import limit_order_payload
 
 
 @pytest.mark.asyncio
 async def test_place_order_returns_created_order(api_client: httpx.AsyncClient) -> None:
-    response = await api_client.post("/api/orders", json=_limit_order_payload())
+    response = await api_client.post("/api/orders", json=limit_order_payload())
 
     assert response.status_code == status.HTTP_201_CREATED
     data = response.json()
@@ -56,7 +26,7 @@ async def test_place_order_returns_created_order(api_client: httpx.AsyncClient) 
 async def test_place_order_validation_error(api_client: httpx.AsyncClient) -> None:
     response = await api_client.post(
         "/api/orders",
-        json=_limit_order_payload(price=None),  # type: ignore
+        json=limit_order_payload(price=None),  # type: ignore
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -65,7 +35,7 @@ async def test_place_order_validation_error(api_client: httpx.AsyncClient) -> No
 @pytest.mark.asyncio
 async def test_get_order_returns_persisted_order(api_client: httpx.AsyncClient) -> None:
     created = await api_client.post(
-        "/api/orders", json=_limit_order_payload(side="SELL")
+        "/api/orders", json=limit_order_payload(side="SELL")
     )
     order_id = created.json()["id"]
 
@@ -89,7 +59,7 @@ async def test_cancel_order_cancels_resting_order(
     api_client: httpx.AsyncClient,
 ) -> None:
     created = await api_client.post(
-        "/api/orders", json=_limit_order_payload(side="SELL")
+        "/api/orders", json=limit_order_payload(side="SELL")
     )
     order_id = created.json()["id"]
 
@@ -105,11 +75,11 @@ async def test_cancel_order_conflict_for_filled_order(
 ) -> None:
     await api_client.post(
         "/api/orders",
-        json=_limit_order_payload(side="SELL", quantity="5"),
+        json=limit_order_payload(side="SELL", quantity="5"),
     )
     taker = await api_client.post(
         "/api/orders",
-        json=_limit_order_payload(side="BUY", quantity="5"),
+        json=limit_order_payload(side="BUY", quantity="5"),
     )
     order_id = taker.json()["id"]
 
@@ -137,11 +107,11 @@ async def test_get_order_book_returns_resting_levels(
 ) -> None:
     await api_client.post(
         "/api/orders",
-        json=_limit_order_payload(side="SELL", price="101.00", quantity="3"),
+        json=limit_order_payload(side="SELL", price="101.00", quantity="3"),
     )
     await api_client.post(
         "/api/orders",
-        json=_limit_order_payload(side="BUY", price="99.00", quantity="2"),
+        json=limit_order_payload(side="BUY", price="99.00", quantity="2"),
     )
 
     response = await api_client.get("/api/order_book/BTC-USD", params={"depth": 5})

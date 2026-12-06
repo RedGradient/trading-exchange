@@ -68,6 +68,20 @@ services:
       retries: 10
     restart: unless-stopped
   
+  redis:
+    image: redis:8.12.0-alpine
+    container_name: exchange-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   localstack:
     image: localstack/localstack:3
     container_name: exchange-localstack
@@ -140,5 +154,6 @@ networks:
 
 volumes:
   postgres_data:
+  redis_data:
   prometheus_data:
   grafana_data:

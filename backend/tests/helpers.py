@@ -13,6 +13,22 @@ from app.schemas.trades import TradeEvent
 _order_id = itertools.count(1)
 
 
+def limit_order_payload(
+    *,
+    side: str = "BUY",
+    price: str = "100.00",
+    quantity: str = "5",
+) -> dict[str, object]:
+    return {
+        "user_id": 1,
+        "symbol": "BTC-USD",
+        "side": side,
+        "type": "LIMIT",
+        "price": price,
+        "quantity": quantity,
+    }
+
+
 def make_order(
     *,
     side: Side = Side.BUY,

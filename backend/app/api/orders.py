@@ -10,6 +10,7 @@ from app.observability.metrics import order_placement_stage_duration_seconds
 from app.schemas.order_book import OrderBookSnapshotPayload
 from app.schemas.orders import OrderCreate, OrderResponse
 from app.services.order_service import OrderNotFoundException, OrderService
+from app.services.rate_limiting_service import RateLimiterType, rate_limiter
 from app.session import get_db_session
 
 router = APIRouter(
@@ -60,6 +61,7 @@ def get_order_service() -> OrderService:
         },
         **_VALIDATION_ERROR,
     },
+    dependencies=[Depends(rate_limiter(RateLimiterType.PLACE_ORDER))],
 )
 async def place_order(
     payload: OrderCreate,
@@ -85,6 +87,7 @@ async def place_order(
     summary="Get order by id",
     description="Returns the current persisted state of a single order.",
     responses=_ORDER_NOT_FOUND,  # type: ignore
+    dependencies=[Depends(rate_limiter(RateLimiterType.READ_ORDER))],
 )
 async def get_order(
     order_id: Annotated[int, Path(description="Unique order identifier.", ge=1)],
@@ -115,6 +118,7 @@ async def get_order(
             ),
         },
     },
+    dependencies=[Depends(rate_limiter(RateLimiterType.CANCEL_ORDER))],
 )
 async def cancel_order(
     order_id: Annotated[int, Path(description="Unique order identifier.", ge=1)],
@@ -140,6 +144,7 @@ async def cancel_order(
         "An empty book is returned if the symbol has not traded yet."
     ),
     responses=_VALIDATION_ERROR,  # type: ignore
+    dependencies=[Depends(rate_limiter(RateLimiterType.READ_ORDER_BOOK))],
 )
 async def get_order_book(
     symbol: Annotated[
