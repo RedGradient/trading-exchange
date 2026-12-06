@@ -27,7 +27,7 @@ from app.models.users import User
 from app.schemas.orders import OrderCreate, OrderResponse
 from app.schemas.websocket import WsError, WsMessage
 from app.services.order_service import OrderService, OrderSyncError
-from tests.test_api_orders import _limit_order_payload
+from helpers import limit_order_payload
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def _order_place_message(
     *, request_id: str = "req-1", payload: dict | None = None
 ) -> str:
     if payload is None:
-        payload = OrderCreate.model_validate(_limit_order_payload()).model_dump(
+        payload = OrderCreate.model_validate(limit_order_payload()).model_dump(
             mode="json"
         )
     message = WsMessage(
@@ -91,7 +91,7 @@ def _receive_ws_error(ws_client: TestClient, message: str) -> WsError:
 
 def test_order_create_returns_created_order(ws_client: TestClient) -> None:
     payload = OrderCreate.model_validate(
-        _limit_order_payload(side="SELL", price="101.00", quantity="3")
+        limit_order_payload(side="SELL", price="101.00", quantity="3")
     )
     message = WsMessage(
         type=ORDER_PLACE_MESSAGE_TYPE,
@@ -126,7 +126,7 @@ def test_order_create_updates_order_book(
     best_order_attr: str,
 ) -> None:
     payload = OrderCreate.model_validate(
-        _limit_order_payload(side=side.value, price=price, quantity="3")
+        limit_order_payload(side=side.value, price=price, quantity="3")
     )
     message = WsMessage(
         type=ORDER_PLACE_MESSAGE_TYPE,
@@ -289,7 +289,7 @@ def test_ws_closes_idle_connection_at_expiry(ws_client: TestClient):
 
 
 def test_ws_uses_authenticated_order_owner(ws_client: TestClient):
-    payload = _limit_order_payload()
+    payload = limit_order_payload()
     payload["user_id"] = 999
     with ws_client.websocket_connect("/ws") as ws:
         ws.send_text(_order_place_message(payload=payload))
